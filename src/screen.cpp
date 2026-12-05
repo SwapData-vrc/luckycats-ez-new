@@ -61,7 +61,7 @@ Alliance g_alliance = Alliance::Red;
 volatile bool g_running = false;
 volatile bool g_dirty = false;
 bool g_field_run = false;
-volatile bool g_request = false;
+pros::Task* g_run_task = nullptr;
 const char* g_refusal = nullptr;
 uint32_t g_refusal_at = 0;
 
@@ -420,7 +420,9 @@ void paint() {
     const bool refused =
         g_refusal != nullptr && (pros::millis() - g_refusal_at) < 2500;
     const char* text = refused             ? g_refusal
+                       : registry_n() == 0 ? "NO ROUTINES"
                        : !chassis_ready()  ? "CALIBRATING"
+                       : pros::competition::is_connected() && !live ? "FIELD"
                        : g_pose_impossible ? "ODOM LOST"
                        : live              ? "DRIVING"
                                            : "READY";
@@ -714,6 +716,11 @@ void watch_run() {
     }
     return;
   }
+  if (g_run_task != nullptr &&
+      g_run_task->get_state() == pros::E_TASK_STATE_DELETED) {
+    g_running = false;
+    g_dirty = true;
+  }
 }
 
 void pump(void*) {
@@ -955,6 +962,9 @@ void build_play(lv_obj_t* scr) {
 }
 
 void init() {
+  screen_register_autons();
+  printf("screen: %d routines registered\n", registry_n());
+
   int waited = 0;
   while (waited < 5000 && (!lv_is_initialized() || lv_scr_act() == nullptr)) {
     pros::delay(10);
@@ -969,8 +979,6 @@ void init() {
 
   lv_obj_t* scr = lv_obj_create(NULL);
   g_screen = scr;
-
-  screen_register_autons();
 
   lv_obj_set_style_bg_color(scr, lv_color_hex(ink::BG), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
@@ -1000,13 +1008,39 @@ void run_selected() {
   printf("  start  X %.1f  Y %.1f  H %.0f\n", chassis.odom_x_get(),
          chassis.odom_y_get(), chassis.odom_theta_get());
 
+  pros::task_t op = pros::c::task_get_by_name("User Operator Control (PROS)");
+  const bool hold_op = op != nullptr && op != pros::c::task_get_current();
+  const pros::motor_brake_mode_e_t brake = chassis.drive_brake_get();
+  if (hold_op) {
+    pros::c::task_suspend(op);
+    chassis.drive_set(0, 0);
+    chassis.pid_targets_reset();
+    chassis.drive_imu_reset();
+    chassis.drive_sensor_reset();
+    chassis.odom_xyt_set(0_in, 0_in, 0_deg);
+    chassis.drive_brake_set(MOTOR_BRAKE_HOLD);
+    printf("run: opcontrol held\n");
+  }
+
   const uint32_t t0 = pros::millis();
   void (*fn)() = routine_run(g_selected);
-  if (fn != nullptr) fn();
+  if (fn == nullptr) {
+    printf("auton: nothing selected, %d registered\n", registry_n());
+  } else {
+    fn();
+    if (chassis.drive_mode_get() != ez::DISABLE) chassis.pid_wait();
+  }
 
   printf("  end    X %.1f  Y %.1f  H %.0f  (%lu ms)\n", chassis.odom_x_get(),
          chassis.odom_y_get(), chassis.odom_theta_get(),
          static_cast<unsigned long>(pros::millis() - t0));
+
+  if (hold_op) {
+    chassis.drive_set(0, 0);
+    chassis.drive_brake_set(brake);
+    pros::c::task_resume(op);
+    printf("run: opcontrol released\n");
+  }
 
   g_running = false;
   g_field_run = false;
@@ -1028,17 +1062,18 @@ bool request_run() {
   if (!chassis.drive_imu_calibrated()) return refuse("CALIBRATING");
   if (routine_run(g_selected) == nullptr) return refuse("NO ROUTINE");
 
-  g_request = true;
   g_refusal = nullptr;
-  printf("run queued: %s\n", routine_name(g_selected));
+  if (g_run_task != nullptr) {
+    g_run_task->join();
+    delete g_run_task;
+    g_run_task = nullptr;
+  }
+  printf("run: starting %s\n", routine_name(g_selected));
+  g_run_task = new pros::Task([] { run_selected(); }, "auton_run");
   return true;
 }
 
-bool take_run_request() {
-  if (!g_request) return false;
-  g_request = false;
-  return true;
-}
+bool take_run_request() { return false; }
 
 void request_stop() {
   if (!g_running) return;
@@ -1052,6 +1087,9 @@ void request_stop() {
 bool add_routine(const char* name, void (*run)()) {
   if (name == nullptr || run == nullptr) return false;
   int& n = registry_n();
+  for (int i = 0; i < n; ++i) {
+    if (registry()[i].run == run) return false;
+  }
   if (n >= MAX_ROUTINES) return false;
   registry()[n].name = name;
   registry()[n].run = run;

@@ -19,6 +19,10 @@ new=$(
   echo 'void screen_register_autons() {'
   [ -n "$body" ] && echo "$body"
   echo '}'
+  echo ''
+  echo 'namespace {'
+  echo 'const bool auton_table_registered = (screen_register_autons(), true);'
+  echo '}'
 )
 
 old=$(cat "$out" 2>/dev/null)
