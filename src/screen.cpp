@@ -966,6 +966,8 @@ void init() {
   }
   printf("screen: display ready after %d ms\n", waited);
 
+  screen_register_autons();
+
   lv_obj_set_style_bg_color(scr, lv_color_hex(ink::BG), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
 

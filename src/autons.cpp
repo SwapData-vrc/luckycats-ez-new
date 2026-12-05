@@ -1,5 +1,4 @@
 #include "main.h"
-#include "screen.hpp"
 
 /////
 // For installation, upgrading, documentations, and tutorials, check out our website!
@@ -52,7 +51,7 @@ void default_constants() {
 ///
 // Calculate the offsets of your tracking wheels
 ///
-AUTON(measure_offsets, "Measure Offsets") {
+void measure_offsets() {
   // Number of times to test
   int iterations = 10;
 

@@ -27,8 +27,4 @@ const char* selected_name();
 
 }
 
-#define AUTON(fn, label)                                                      \
-  void fn();                                                                  \
-  [[maybe_unused]] static const bool fn##_auton_registered =                  \
-      screen::add_routine(label, fn);                                         \
-  void fn()
+void screen_register_autons();

@@ -37,6 +37,9 @@ EXCLUDE_SRC_FROM_LIB+=$(foreach file, $(SRCDIR)/main,$(foreach cext,$(CEXTS),$(f
 # that are in the the include directory get exported
 TEMPLATE_FILES=$(INCDIR)/**/*.h $(INCDIR)/**/*.hpp
 
+AUTON_TABLE:=$(SRCDIR)/auton_table.cpp
+AUTON_TABLE_GEN:=$(shell sh $(ROOT)/scripts/gen_auton_table.sh $(INCDIR)/autons.hpp $(AUTON_TABLE))
+
 .DEFAULT_GOAL=quick
 
 ################################################################################
