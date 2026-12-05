@@ -36,11 +36,25 @@ struct Routine {
   void (*run)();
 };
 
-const Routine ROUTINES[] = {
-    {"No routine", nullptr},
-    {"Measure Offsets", measure_offsets},
-};
-constexpr int COUNT = static_cast<int>(sizeof(ROUTINES) / sizeof(ROUTINES[0]));
+Routine* registry() {
+  static Routine slots[MAX_ROUTINES];
+  return slots;
+}
+
+int& registry_n() {
+  static int n = 0;
+  return n;
+}
+
+int rows() {
+  const int n = registry_n();
+  return n > 0 ? n : 1;
+}
+
+void (*routine_run(int i))() {
+  if (i < 0 || i >= registry_n()) return nullptr;
+  return registry()[i].run;
+}
 
 int g_selected = 0;
 Alliance g_alliance = Alliance::Red;
@@ -118,8 +132,8 @@ lv_obj_t* g_nav[PAGES] = {};
 lv_obj_t* g_nav_icon[PAGES] = {};
 LV_ATTRIBUTE_MEM_ALIGN uint8_t g_icon_buf[PAGES][LV_CANVAS_BUF_SIZE_TRUE_COLOR_ALPHA(ICON_PX, ICON_PX)];
 lv_obj_t* g_list = nullptr;
-lv_obj_t* g_items[COUNT] = {};
-lv_obj_t* g_item_lbl[COUNT] = {};
+lv_obj_t* g_items[MAX_ROUTINES] = {};
+lv_obj_t* g_item_lbl[MAX_ROUTINES] = {};
 lv_obj_t* g_foot = nullptr;
 lv_obj_t* g_run = nullptr;
 lv_obj_t* g_run_lbl = nullptr;
@@ -361,7 +375,7 @@ void paint() {
   const bool live = g_running;
   const bool on_main = g_page == 0;
 
-  for (int i = 0; i < COUNT; ++i) {
+  for (int i = 0; i < rows(); ++i) {
     if (g_items[i] == nullptr) continue;
     const bool sel = (i == g_selected);
     lv_obj_set_style_bg_color(g_items[i], lv_color_hex(sel ? ink::GOLD : ink::CARD),
@@ -371,7 +385,7 @@ void paint() {
                                 LV_PART_MAIN);
   }
 
-  if (g_foot != nullptr) lv_label_set_text(g_foot, ROUTINES[g_selected].name);
+  if (g_foot != nullptr) lv_label_set_text(g_foot, routine_name(g_selected));
 
   if (g_run != nullptr && on_main) {
     lv_obj_set_style_bg_color(g_run, lv_color_hex(live ? ink::EMBER : ink::GOLD),
@@ -421,9 +435,9 @@ void paint() {
 }
 
 void select(int i) {
-  if (i < 0 || i >= COUNT) return;
+  if (i < 0 || i >= registry_n()) return;
   g_selected = i;
-  printf("auton selected: %s\n", ROUTINES[i].name);
+  printf("auton selected: %s\n", routine_name(i));
 }
 
 void set_alliance(Alliance a) {
@@ -589,7 +603,7 @@ void step_battery() {
 }
 
 int list_max_scroll() {
-  const int content = COUNT * ITEM_H;
+  const int content = rows() * ITEM_H;
   return content > LIST_H ? content - LIST_H : 0;
 }
 
@@ -675,6 +689,19 @@ void poll_touch() {
   was_down = down;
 }
 
+constexpr int CHORD_TICKS = 3;
+
+void poll_chord() {
+  static bool was_held = false;
+  const bool held = master.get_digital(pros::E_CONTROLLER_DIGITAL_UP) &&
+                    master.get_digital(pros::E_CONTROLLER_DIGITAL_B);
+  if (held && !was_held) {
+    if (g_running) request_stop();
+    else request_run();
+  }
+  was_held = held;
+}
+
 void watch_run() {
   if (!g_running) return;
   if (g_field_run) {
@@ -714,6 +741,7 @@ void pump(void*) {
     }
 
     watch_run();
+    if ((tick % CHORD_TICKS) == 0 && !pros::competition::is_connected()) poll_chord();
 
     static bool was_running = false;
     if (g_running != was_running) {
@@ -801,7 +829,7 @@ void build_list(lv_obj_t* scr) {
   lv_obj_set_style_radius(g_list, 2, LV_PART_SCROLLBAR);
   page_add(0, g_list);
 
-  for (int i = 0; i < COUNT; ++i) {
+  for (int i = 0; i < rows(); ++i) {
     g_items[i] = lv_obj_create(g_list);
     lv_obj_set_pos(g_items[i], 0, i * ITEM_H);
     lv_obj_set_size(g_items[i], L_W - 10, ITEM_H - 4);
@@ -815,7 +843,7 @@ void build_list(lv_obj_t* scr) {
     g_item_lbl[i] = lv_label_create(g_items[i]);
     lv_label_set_long_mode(g_item_lbl[i], LV_LABEL_LONG_DOT);
     lv_obj_set_width(g_item_lbl[i], L_W - 34);
-    lv_label_set_text(g_item_lbl[i], ROUTINES[i].name);
+    lv_label_set_text(g_item_lbl[i], routine_name(i));
     lv_obj_set_style_text_font(g_item_lbl[i], &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(g_item_lbl[i], lv_color_hex(ink::TEXT), LV_PART_MAIN);
     lv_obj_align(g_item_lbl[i], LV_ALIGN_LEFT_MID, 12, 0);
@@ -828,7 +856,7 @@ void build_main(lv_obj_t* scr) {
 
   build_list(scr);
 
-  g_foot = label(scr, L_X, FOOT_Y, ROUTINES[0].name, ink::GOLD,
+  g_foot = label(scr, L_X, FOOT_Y, routine_name(0), ink::GOLD,
                  &lv_font_montserrat_16);
   lv_label_set_long_mode(g_foot, LV_LABEL_LONG_DOT);
   lv_obj_set_width(g_foot, FOOT_W);
@@ -951,7 +979,7 @@ void init() {
   lv_refr_now(NULL);
 
   pros::Task pump_task(pump, nullptr, "lvgl_pump");
-  printf("screen: ready, %d routines\n", COUNT);
+  printf("screen: ready, %d routines\n", registry_n());
 }
 
 void run_selected() {
@@ -960,13 +988,14 @@ void run_selected() {
   g_running = true;
   g_dirty = true;
 
-  printf("auton: running %s  alliance %s\n", ROUTINES[g_selected].name,
+  printf("auton: running %s  alliance %s\n", routine_name(g_selected),
          alliance_name());
   printf("  start  X %.1f  Y %.1f  H %.0f\n", chassis.odom_x_get(),
          chassis.odom_y_get(), chassis.odom_theta_get());
 
   const uint32_t t0 = pros::millis();
-  if (ROUTINES[g_selected].run != nullptr) ROUTINES[g_selected].run();
+  void (*fn)() = routine_run(g_selected);
+  if (fn != nullptr) fn();
 
   printf("  end    X %.1f  Y %.1f  H %.0f  (%lu ms)\n", chassis.odom_x_get(),
          chassis.odom_y_get(), chassis.odom_theta_get(),
@@ -992,7 +1021,7 @@ bool request_run() {
     return false;
   }
 
-  printf("run: starting %s\n", ROUTINES[g_selected].name);
+  printf("run: starting %s\n", routine_name(g_selected));
   if (g_run_task != nullptr) {
     g_run_task->join();
     delete g_run_task;
@@ -1011,11 +1040,28 @@ void request_stop() {
   printf("run stopped\n");
 }
 
+bool add_routine(const char* name, void (*run)()) {
+  if (name == nullptr || run == nullptr) return false;
+  int& n = registry_n();
+  if (n >= MAX_ROUTINES) return false;
+  registry()[n].name = name;
+  registry()[n].run = run;
+  ++n;
+  return true;
+}
+
+int routine_count() { return registry_n(); }
+
+const char* routine_name(int i) {
+  if (i < 0 || i >= registry_n()) return "No routine";
+  return registry()[i].name;
+}
+
 bool running() { return g_running; }
 
 void clear_running() { g_running = false; }
 
-const char* selected_name() { return ROUTINES[g_selected].name; }
+const char* selected_name() { return routine_name(g_selected); }
 
 Alliance alliance() { return g_alliance; }
 bool is_red() { return g_alliance == Alliance::Red; }

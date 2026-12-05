@@ -2,6 +2,12 @@
 
 namespace screen {
 
+constexpr int MAX_ROUTINES = 24;
+
+bool add_routine(const char* name, void (*run)());
+int routine_count();
+const char* routine_name(int i);
+
 enum class Alliance { Red, Blue };
 
 Alliance alliance();
@@ -20,3 +26,9 @@ void clear_running();
 const char* selected_name();
 
 }
+
+#define AUTON(fn, label)                                                      \
+  void fn();                                                                  \
+  [[maybe_unused]] static const bool fn##_auton_registered =                  \
+      screen::add_routine(label, fn);                                         \
+  void fn()

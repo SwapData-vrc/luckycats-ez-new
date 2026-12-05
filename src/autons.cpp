@@ -1,4 +1,5 @@
 #include "main.h"
+#include "screen.hpp"
 
 /////
 // For installation, upgrading, documentations, and tutorials, check out our website!
@@ -51,7 +52,7 @@ void default_constants() {
 ///
 // Calculate the offsets of your tracking wheels
 ///
-void measure_offsets() {
+AUTON(measure_offsets, "Measure Offsets") {
   // Number of times to test
   int iterations = 10;
 
@@ -108,6 +109,10 @@ void measure_offsets() {
   if (chassis.odom_tracker_front != nullptr) chassis.odom_tracker_front->distance_to_center_set(f_offset);
 }
 
-// . . .
-// Make your own autonomous functions here!
-// . . .
+
+
+void far_side(){
+toggle.move_absolute(360, 127);
+chassis.pid_drive_set(-7_in, DRIVE_SPEED);
+
+}
