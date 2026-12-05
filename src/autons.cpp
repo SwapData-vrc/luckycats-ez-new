@@ -112,10 +112,10 @@ void measure_offsets() {
 
 void far_side(){
   toggle.move_relative(360, 127);
-  chassis.pid_drive_set(-13_in, DRIVE_SPEED);
+  chassis.pid_drive_set(-16_in, DRIVE_SPEED);
   chassis.pid_wait();
   pros::delay(50);
-  chassis.pid_drive_set(4_in, DRIVE_SPEED);
+  chassis.pid_drive_set(6_in, DRIVE_SPEED);
   chassis.pid_wait();
 
 

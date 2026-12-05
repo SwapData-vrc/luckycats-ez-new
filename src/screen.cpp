@@ -707,6 +707,13 @@ void poll_chord() {
   was_held = held;
 }
 
+void log_toggle(const char* when) {
+  printf("  toggle %-5s pos %8.1f  target %8.1f  %4.0f rpm  %5.2f A  %3.0f C\n",
+         when, toggle.get_position(), toggle.get_target_position(),
+         toggle.get_actual_velocity(), toggle.get_current_draw() / 1000.0,
+         toggle.get_temperature());
+}
+
 void settle_subsystems() {
   const uint32_t cap = pros::millis() + 2000;
   double last_toggle = toggle.get_position();
@@ -1052,9 +1059,12 @@ void run_selected() {
   if (fn == nullptr) {
     printf("auton: nothing selected, %d registered\n", registry_n());
   } else {
+    log_toggle("pre");
     fn();
+    log_toggle("post");
     if (chassis.drive_mode_get() != ez::DISABLE) chassis.pid_wait();
     settle_subsystems();
+    log_toggle("end");
   }
 
   printf("  end    X %.1f  Y %.1f  H %.0f  (%lu ms)\n", chassis.odom_x_get(),
