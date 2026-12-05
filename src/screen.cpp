@@ -707,6 +707,31 @@ void poll_chord() {
   was_held = held;
 }
 
+void settle_subsystems() {
+  const uint32_t cap = pros::millis() + 2000;
+  double last_toggle = toggle.get_position();
+  double last_claw = claw.get_position();
+  uint32_t still = 0;
+
+  while (pros::millis() < cap) {
+    pros::delay(20);
+    const double now_toggle = toggle.get_position();
+    const double now_claw = claw.get_position();
+    const bool moving = std::fabs(now_toggle - last_toggle) > 1.0 ||
+                        std::fabs(now_claw - last_claw) > 1.0;
+    last_toggle = now_toggle;
+    last_claw = now_claw;
+
+    if (moving) {
+      still = 0;
+      continue;
+    }
+    still += 20;
+    if (still >= 100) return;
+  }
+  printf("run: subsystems still moving after 2000 ms\n");
+}
+
 void watch_run() {
   if (!g_running) return;
   if (g_field_run) {
@@ -1029,6 +1054,7 @@ void run_selected() {
   } else {
     fn();
     if (chassis.drive_mode_get() != ez::DISABLE) chassis.pid_wait();
+    settle_subsystems();
   }
 
   printf("  end    X %.1f  Y %.1f  H %.0f  (%lu ms)\n", chassis.odom_x_get(),
