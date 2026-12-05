@@ -61,7 +61,9 @@ Alliance g_alliance = Alliance::Red;
 volatile bool g_running = false;
 volatile bool g_dirty = false;
 bool g_field_run = false;
-pros::Task* g_run_task = nullptr;
+volatile bool g_request = false;
+const char* g_refusal = nullptr;
+uint32_t g_refusal_at = 0;
 
 constexpr int SCR_W = 480, SCR_H = 240;
 
@@ -151,6 +153,7 @@ lv_obj_t* g_play_lbl = nullptr;
 lv_obj_t* g_play_fill = nullptr;
 lv_obj_t* g_play_count = nullptr;
 lv_obj_t* g_ghost = nullptr;
+lv_obj_t* g_screen = nullptr;
 
 lv_obj_t* g_diag_temp[DIAG_ROWS] = {};
 lv_obj_t* g_diag_cur[DIAG_ROWS] = {};
@@ -393,7 +396,7 @@ void paint() {
     lv_obj_set_style_border_color(g_run,
                                   lv_color_hex(live ? ink::EMBER : ink::GOLD),
                                   LV_PART_MAIN);
-    lv_label_set_text(g_run_lbl, live ? "STOP" : "RUN");
+    lv_label_set_text(g_run_lbl, live ? "RUNNING" : "RUN");
   }
 
   if (g_ally_red != nullptr) {
@@ -414,14 +417,18 @@ void paint() {
   }
 
   if (g_state != nullptr) {
-    const char* text = !chassis_ready()   ? "CALIBRATING"
+    const bool refused =
+        g_refusal != nullptr && (pros::millis() - g_refusal_at) < 2500;
+    const char* text = refused             ? g_refusal
+                       : !chassis_ready()  ? "CALIBRATING"
                        : g_pose_impossible ? "ODOM LOST"
                        : live              ? "DRIVING"
                                            : "READY";
     lv_label_set_text(g_state, text);
     lv_obj_set_style_text_color(
         g_state,
-        lv_color_hex(g_pose_impossible ? ink::RED : (live ? ink::GOLD : ink::DIM)),
+        lv_color_hex(refused || g_pose_impossible ? ink::RED
+                                                  : (live ? ink::GOLD : ink::DIM)),
         LV_PART_MAIN);
     lv_obj_set_style_bg_color(g_dot,
                               lv_color_hex(g_pose_impossible ? ink::RED
@@ -660,8 +667,7 @@ void poll_touch() {
           select(row);
           paint();
         } else if (in(tx, ty, RUN_X, RUN_Y, RUN_W, RUN_H)) {
-          if (g_running) request_stop();
-          else request_run();
+          if (!g_running) request_run();
         } else if (in(tx, ty, ALLY_X, ALLY_RED_Y, ALLY_W, ALLY_H)) {
           set_alliance(Alliance::Red);
         } else if (in(tx, ty, ALLY_X, ALLY_BLUE_Y, ALLY_W, ALLY_H)) {
@@ -695,10 +701,7 @@ void poll_chord() {
   static bool was_held = false;
   const bool held = master.get_digital(pros::E_CONTROLLER_DIGITAL_UP) &&
                     master.get_digital(pros::E_CONTROLLER_DIGITAL_B);
-  if (held && !was_held) {
-    if (g_running) request_stop();
-    else request_run();
-  }
+  if (held && !was_held && !g_running) request_run();
   was_held = held;
 }
 
@@ -710,11 +713,6 @@ void watch_run() {
       g_dirty = true;
     }
     return;
-  }
-  if (g_run_task != nullptr &&
-      g_run_task->get_state() == pros::E_TASK_STATE_DELETED) {
-    g_running = false;
-    g_dirty = true;
   }
 }
 
@@ -741,6 +739,10 @@ void pump(void*) {
     }
 
     watch_run();
+    if (g_screen != nullptr && lv_scr_act() != g_screen &&
+        !chassis.pid_tuner_enabled()) {
+      lv_scr_load(g_screen);
+    }
     if ((tick % CHORD_TICKS) == 0 && !pros::competition::is_connected()) poll_chord();
 
     static bool was_running = false;
@@ -959,12 +961,14 @@ void init() {
     waited += 10;
   }
 
-  lv_obj_t* scr = lv_scr_act();
-  if (scr == nullptr) {
+  if (lv_scr_act() == nullptr) {
     printf("screen: LVGL never came up after %d ms, selector disabled\n", waited);
     return;
   }
   printf("screen: display ready after %d ms\n", waited);
+
+  lv_obj_t* scr = lv_obj_create(NULL);
+  g_screen = scr;
 
   screen_register_autons();
 
@@ -978,6 +982,7 @@ void init() {
 
   show_page(0);
   paint();
+  lv_scr_load(scr);
   lv_refr_now(NULL);
 
   pros::Task pump_task(pump, nullptr, "lvgl_pump");
@@ -1009,27 +1014,29 @@ void run_selected() {
   printf("auton: done\n");
 }
 
-bool request_run() {
-  if (pros::competition::is_connected()) {
-    printf("run refused: under competition control\n");
-    return false;
-  }
-  if (g_running) {
-    printf("run refused: already running\n");
-    return false;
-  }
-  if (!chassis.drive_imu_calibrated()) {
-    printf("run refused: still calibrating, wait a moment\n");
-    return false;
-  }
+bool refuse(const char* why) {
+  g_refusal = why;
+  g_refusal_at = pros::millis();
+  g_dirty = true;
+  printf("run refused: %s\n", why);
+  return false;
+}
 
-  printf("run: starting %s\n", routine_name(g_selected));
-  if (g_run_task != nullptr) {
-    g_run_task->join();
-    delete g_run_task;
-    g_run_task = nullptr;
-  }
-  g_run_task = new pros::Task([] { run_selected(); }, "auton_run");
+bool request_run() {
+  if (pros::competition::is_connected()) return refuse("FIELD CONTROL");
+  if (g_running) return refuse("ALREADY RUNNING");
+  if (!chassis.drive_imu_calibrated()) return refuse("CALIBRATING");
+  if (routine_run(g_selected) == nullptr) return refuse("NO ROUTINE");
+
+  g_request = true;
+  g_refusal = nullptr;
+  printf("run queued: %s\n", routine_name(g_selected));
+  return true;
+}
+
+bool take_run_request() {
+  if (!g_request) return false;
+  g_request = false;
   return true;
 }
 

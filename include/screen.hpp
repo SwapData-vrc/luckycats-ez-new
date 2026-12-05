@@ -19,6 +19,7 @@ void init();
 
 void run_selected();
 bool request_run();
+bool take_run_request();
 void request_stop();
 bool running();
 void clear_running();

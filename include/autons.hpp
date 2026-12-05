@@ -2,6 +2,6 @@
 
 void default_constants();
 
+void far_side();
 void measure_offsets();
 
-void far_side();
