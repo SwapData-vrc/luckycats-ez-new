@@ -1,4 +1,7 @@
+#include <type_traits>
 #include "main.h"
+#include "pros/rtos.hpp"
+#include "subsystems.hpp"
 
 /////
 // For installation, upgrading, documentations, and tutorials, check out our website!
@@ -6,18 +9,18 @@
 /////
 
 // These are out of 127
-const int DRIVE_SPEED = 110;
-const int TURN_SPEED = 90;
-const int SWING_SPEED = 110;
+int DRIVE_SPEED = 127;
+int TURN_SPEED = 127;
+int SWING_SPEED = 127;
 
 ///
 // Constants
 ///
 void default_constants() {
   // P, I, D, and Start I
-  chassis.pid_drive_constants_set(8, 0.0, 25);         // Fwd/rev constants, used for odom and non odom motions
-  chassis.pid_heading_constants_set(8.8, 0.0, 35);        // Holds the robot straight while going forward without odom
-  chassis.pid_turn_constants_set(6.5, 0.0, 48, 15);     // Turn in place constants
+  chassis.pid_drive_constants_set(8, 0.0, 25);           // Fwd/rev constants, used for odom and non odom motions
+  chassis.pid_heading_constants_set(8.8, 0.0, 35);       // Holds the robot straight while going forward without odom
+  chassis.pid_turn_constants_set(6.5, 0.0, 48, 15);      // Turn in place constants
   chassis.pid_swing_constants_set(6, 0.0, 65);           // Swing constants
   chassis.pid_odom_angular_constants_set(10, 0.0, 0);    // Angular control for odom motions
   chassis.pid_odom_boomerang_constants_set(10, 0.0, 0);  // Angular control for boomerang motions
@@ -63,7 +66,7 @@ void measure_offsets() {
   if (chassis.odom_tracker_right != nullptr) chassis.odom_tracker_right->reset();
   if (chassis.odom_tracker_back != nullptr) chassis.odom_tracker_back->reset();
   if (chassis.odom_tracker_front != nullptr) chassis.odom_tracker_front->reset();
-  
+
   for (int i = 0; i < iterations; i++) {
     // Reset pid targets and get ready for running an auton
     chassis.pid_targets_reset();
@@ -109,72 +112,196 @@ void measure_offsets() {
 }
 
 
+bool claw_detect() {
+int mm = ClawDist.get();
+double inches = mm / 25.4;
 
-void far_side(){
+bool reading_valid = false;
+if (mm > 0 && mm != PROS_ERR) {
+  reading_valid = true;
+}
 
+if (reading_valid && inches < 2.5) {
+  claw_open = false;
+  Claw.set(false);
+  return true;
+}
 
-  lift.move_absolute(600,127);
-
-  toggle.move(-127);
-  pros::delay(800);
-
-  chassis.pid_drive_set(-9_in, 110);
-   chassis.pid_wait();
-  claw.move(-127);
-  lift.move_absolute(0,70);
-    toggle.move(0);
-  pros::delay(150);
-
-  chassis.pid_drive_set(6.4_in, DRIVE_SPEED);
-  chassis.pid_wait();
- 
+return false;
+}
 
 
+bool claw_grab(int timeout_ms) {
+uint32_t stop = pros::millis() + timeout_ms;
 
-  chassis.pid_turn_set(-67.5_deg, TURN_SPEED);
-    chassis.pid_wait();
-   chassis.pid_drive_set(-4_in, DRIVE_SPEED);
-  chassis.pid_wait_quick_chain();
-   claw.move(127);
-   chassis.pid_swing_set(LEFT_SWING, -135_deg, SWING_SPEED);
-  chassis.pid_wait();
-           chassis.odom_xyt_set(0_in, 0_in, 0_deg);
-  lift.move_absolute(950,127);
+while (pros::millis() < stop) {
+  if (claw_detect()) {
+    return true;
+  }
+  pros::delay(10);
+}
 
-  chassis.pid_turn_set(65_deg, TURN_SPEED);
-  chassis.pid_wait_quick_chain();
-    chassis.pid_drive_set(24.9_in, 100);
-  chassis.pid_wait_quick_chain();
-  chassis.pid_turn_set(90_deg, TURN_SPEED);
-  chassis.pid_wait_quick_chain();
-  chassis.pid_drive_set(-20.8_in, DRIVE_SPEED);
-                    chassis.pid_wait_until(-18_in);
-  claw.move(-127);
-  lift.move_absolute(0,127);
-    pros::delay(140);
-  chassis.pid_drive_set(23.5_in, DRIVE_SPEED);
-  chassis.pid_wait_quick_chain();
-  claw.move(127);
+printf("claw_grab: nothing within 2.5 in after %d ms\n", timeout_ms);
+return false;
+}
+
+  
+
+void skills() {
+  Claw.set(false);
+lift.move_absolute(480, 127);
+LeftToggle.set(true);
+RightToggle.set(true);
+pros::delay(150);
+chassis.pid_drive_set(-8.7, DRIVE_SPEED);
+chassis.pid_wait_quick_chain();
+chassis.pid_turn_set(90_deg, 127);
+chassis.pid_wait_quick_chain();
+chassis.pid_drive_set(-14.6, DRIVE_SPEED);
+chassis.pid_wait_quick_chain();
+//score preload
+lift.move_absolute(0,127);
+pros::delay(150);
+Claw.set(true);
+chassis.odom_xyt_set(0,0,0);
+
+chassis.pid_turn_set(22, 127);
+chassis.pid_wait_quick_chain();
+
+lift.move_absolute(425, 127);
+chassis.pid_drive_set(11.5, 127);
+chassis.pid_wait_quick_chain();
+chassis.pid_turn_set(-90, 127);
+chassis.pid_wait_quick_chain();
+
+chassis.pid_drive_set(-10.5, 50);
+chassis.pid_wait_quick_chain();
+Claw.set(false);
+lift.move_absolute(1100, 127);
+chassis.pid_drive_set(-20, 127);
+chassis.pid_wait_quick_chain();
+
+/*
+chassis.pid_turn_set(60_deg, 127);
+chassis.pid_wait_quick_chain();
+chassis.pid_drive_set(8, DRIVE_SPEED);
+chassis.pid_wait_quick_chain();
+Claw.set(false);
+chassis.odom_xyt_set(0,0,0);
+chassis.pid_turn_set(-90_deg, 127);
+chassis.pid_wait_quick_chain();
+*/
+}
 
 
-  chassis.pid_turn_set(-64_deg, TURN_SPEED);
-  chassis.pid_wait_quick_chain();
 
 
-   chassis.pid_drive_set(-5.8_in, DRIVE_SPEED);
-  chassis.pid_wait_quick_chain();
-  chassis.pid_swing_set(RIGHT_SWING, 0_deg, SWING_SPEED);
-  chassis.pid_wait_quick_chain();
-  lift.move_absolute(1300,127);
-  chassis.pid_swing_set(RIGHT_SWING, -80_deg, SWING_SPEED);
-  chassis.pid_wait();
-  chassis.pid_drive_set(16.3_in, DRIVE_SPEED);
-  chassis.pid_wait_quick_chain();
-  chassis.pid_turn_set(-90_deg, TURN_SPEED);
-  chassis.pid_wait_quick_chain();
-  chassis.pid_drive_set(-16_in, DRIVE_SPEED);
-  chassis.pid_wait();
-  claw.move(-127);
-  lift.move_absolute(0,127);
-  pros::delay(1400);
+//400 Preload
+//800  1
+//1200  2
+//1563  3
+//2000  4
+//2400  5
+
+
+
+void nearside2() {
+
+Claw.set(true);
+chassis.pid_swing_set(RIGHT_SWING, 45, 127);
+pros::delay(350);
+chassis.pid_drive_set(6.5,127);
+pros::delay(320);
+Flipper.move(127);
+pros::delay(150);
+Flipper.move(0);
+chassis.pid_drive_set(-9,127);
+pros::delay(250);
+Claw.set(false);
+chassis.odom_xyt_set(0,0,0);
+chassis.pid_turn_set(-90_deg, 127);
+chassis.pid_wait_quick_chain();
+
+lift.move_absolute(900, 127);
+chassis.pid_swing_set(ez::RIGHT_SWING, 180, 127);
+chassis.pid_wait_quick_chain();
+
+LeftToggle.set(true);
+
+RightToggle.set(true);
+chassis.odom_xyt_set(0,0,0);
+
+
+pros::delay(250);
+
+chassis.pid_drive_set(-3, DRIVE_SPEED);
+chassis.pid_wait_quick_chain();
+chassis.pid_turn_set(65, 127);
+chassis.pid_wait_quick_chain();
+chassis.pid_drive_set(-13.7, DRIVE_SPEED);
+pros::delay(650);
+lift.move_absolute(0,127);
+chassis.pid_turn_set(90, 127);
+pros::delay(400);
+//score as set
+
+
+Claw.set(true);
+chassis.odom_xyt_set(0,0,0);
+
+chassis.pid_turn_set(60_deg, 127);
+chassis.pid_wait_quick_chain();
+chassis.pid_drive_set(5.5, DRIVE_SPEED);
+chassis.pid_wait_quick_chain();
+Claw.set(true);
+chassis.odom_xyt_set(0,0,0);
+chassis.pid_turn_set(-90_deg, 127);
+chassis.pid_wait_quick_chain();
+chassis.pid_drive_set(-13.8, 80);
+chassis.pid_wait_until(-11.8);
+DRIVE_SPEED = 40;
+chassis.pid_wait_quick_chain();
+
+Claw.set(false);
+lift.move_absolute(1200,127);
+DRIVE_SPEED = 127;
+chassis.pid_turn_set(20_deg, 127);
+chassis.pid_wait_quick_chain();
+
+chassis.pid_drive_set(-19, DRIVE_SPEED);
+chassis.pid_wait_quick_chain();
+lift.move_absolute(0,100);
+Claw.set(true);
+pros::delay(100);
+
+
+
+
+chassis.pid_turn_set(83_deg, 127);
+chassis.pid_wait_quick_chain();
+chassis.pid_drive_set(5.5, DRIVE_SPEED);
+chassis.pid_wait_quick_chain();
+Claw.set(true);
+chassis.odom_xyt_set(0,0,0);
+chassis.pid_turn_set(-90_deg, 127);
+chassis.pid_wait_quick_chain();
+chassis.pid_drive_set(-13.8, 80);
+chassis.pid_wait_until(-12.2);
+DRIVE_SPEED = 40;
+Claw.set(false);
+lift.move_absolute(1563,127);
+chassis.pid_wait_quick_chain();
+DRIVE_SPEED = 127;
+
+chassis.pid_turn_set(43_deg, 127);
+chassis.pid_wait_quick_chain();
+
+chassis.pid_drive_set(-19, DRIVE_SPEED);
+chassis.pid_wait_quick_chain();
+lift.move_absolute(0,100);
+Claw.set(true);
+pros::delay(200);
+
+
+
 }

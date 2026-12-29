@@ -5,6 +5,7 @@
 #include "liblvgl/lvgl.h"
 #include "logo_img.h"
 #include "main.h"
+#include "pursuit.hpp"
 #include "pros/misc.hpp"
 #include "pros/screen.hpp"
 #include "subsystems.hpp"
@@ -116,11 +117,13 @@ constexpr int PLAY_BTN_W = 100, PLAY_BTN_H = 34;
 constexpr int PLAY_BTN_X = L_X, PLAY_BTN_Y = 72;
 constexpr int BAR_X = L_X, BAR_Y = 126, BAR_W = L_W, BAR_H = 8;
 
-constexpr int DIAG_X = CONTENT_X, DIAG_TOP = 52, DIAG_ROW = 22;
+constexpr int DIAG_X = CONTENT_X, DIAG_TOP = 42, DIAG_ROW = 17;
 constexpr int DIAG_TEMP_X = 300, DIAG_CUR_X = 374, DIAG_DOT_X = 452;
-constexpr int DIAG_ROWS = 7;
+constexpr int DIAG_ROWS = 11;
+constexpr int DIAG_MOTORS = 3;
+constexpr int DIAG_PISTONS = 3;
 
-constexpr int MAX_PAGE_OBJ = 48;
+constexpr int MAX_PAGE_OBJ = 64;
 lv_obj_t* g_page_obj[PAGES][MAX_PAGE_OBJ] = {};
 int g_page_n[PAGES] = {};
 int g_page = 0;
@@ -525,9 +528,12 @@ void draw_playback() {
   if (g_play_count != nullptr) lv_label_set_text(g_play_count, b);
 }
 
-const char* DEV_NAME[DIAG_ROWS] = {"DRIVE LEFT", "DRIVE RIGHT", "LIFT",
-                                   "CLAW",       "TOGGLE",      "IMU",
-                                   "BACK TRACKER"};
+const char* DEV_NAME[DIAG_ROWS] = {"DRIVE LEFT",   "DRIVE RIGHT",
+                                   "LIFT",         "CLAW",
+                                   "LEFT TOGGLE",  "RIGHT TOGGLE",
+                                   "IMU",          "BACK TRACKER",
+                                   "CLAW DIST",    "TOGGLE DIST",
+                                   "LIFT POS"};
 
 double group_hottest(std::vector<pros::Motor>& motors) {
   double hot = 0;
@@ -556,27 +562,32 @@ double total(const std::vector<std::int32_t>& v) {
 void step_diag() {
   if (g_diag_temp[0] == nullptr) return;
 
-  const double temp[5] = {group_hottest(chassis.left_motors),
-                          group_hottest(chassis.right_motors),
-                          hottest(lift.get_temperature_all()),
-                          claw.get_temperature(), toggle.get_temperature()};
-  const double amps[5] = {group_amps(chassis.left_motors),
-                          group_amps(chassis.right_motors),
-                          total(lift.get_current_draw_all()) / 1000.0,
-                          claw.get_current_draw() / 1000.0,
-                          toggle.get_current_draw() / 1000.0};
+  const double temp[DIAG_MOTORS] = {group_hottest(chassis.left_motors),
+                                    group_hottest(chassis.right_motors),
+                                    hottest(lift.get_temperature_all())};
+  const double amps[DIAG_MOTORS] = {group_amps(chassis.left_motors),
+                                    group_amps(chassis.right_motors),
+                                    total(lift.get_current_draw_all()) / 1000.0};
+  const bool pneumatic[DIAG_PISTONS] = {Claw.get(), LeftToggle.get(),
+                                        RightToggle.get()};
 
   const double heading = chassis.imu.get_heading();
   const bool tracker_alive =
       chassis.odom_tracker_back != nullptr &&
       chassis.odom_tracker_back->get() != PROS_ERR_F;
+  const int dist_mm[2] = {ClawDist.get(), ToggleDist.get()};
+  const bool dist_alive[2] = {dist_mm[0] > 0 && dist_mm[0] != PROS_ERR,
+                              dist_mm[1] > 0 && dist_mm[1] != PROS_ERR};
+
   const bool alive[DIAG_ROWS] = {
-      temp[0] > 0, temp[1] > 0, temp[2] > 0, temp[3] > 0, temp[4] > 0,
-      std::isfinite(heading) && heading != PROS_ERR_F, tracker_alive};
+      temp[0] > 0,   temp[1] > 0,   temp[2] > 0,
+      pneumatic[0],  pneumatic[1],  pneumatic[2],
+      std::isfinite(heading) && heading != PROS_ERR_F, tracker_alive,
+      dist_alive[0], dist_alive[1], temp[2] > 0};
 
   char b[16];
   for (int i = 0; i < DIAG_ROWS; ++i) {
-    if (i < 5) {
+    if (i < DIAG_MOTORS) {
       std::snprintf(b, sizeof(b), "%.0f C", temp[i]);
       lv_label_set_text(g_diag_temp[i], b);
       std::snprintf(b, sizeof(b), "%.1f A", amps[i]);
@@ -585,6 +596,35 @@ void step_diag() {
           g_diag_temp[i],
           lv_color_hex(temp[i] > 55 ? ink::RED
                                     : (temp[i] > 45 ? ink::WARN : ink::TEXT)),
+          LV_PART_MAIN);
+    } else if (i < DIAG_MOTORS + DIAG_PISTONS) {
+      const bool on = pneumatic[i - DIAG_MOTORS];
+      lv_label_set_text(g_diag_temp[i], on ? "ON" : "OFF");
+      lv_label_set_text(g_diag_cur[i], "");
+      lv_obj_set_style_text_color(
+          g_diag_temp[i], lv_color_hex(on ? ink::GOLD : ink::DIM),
+          LV_PART_MAIN);
+    } else if (i == DIAG_ROWS - 1) {
+      std::snprintf(b, sizeof(b), "%.1f", lift.get_position());
+      lv_label_set_text(g_diag_temp[i], b);
+      lv_label_set_text(g_diag_cur[i], "ticks");
+      lv_obj_set_style_text_color(g_diag_temp[i], lv_color_hex(ink::TEXT),
+                                  LV_PART_MAIN);
+    } else if (i >= DIAG_ROWS - 3) {
+      const int d = i - (DIAG_ROWS - 3);
+      const double in_now = dist_mm[d] / 25.4;
+      const double gate = d == 0 ? 2.5 : 7.5;
+      if (dist_alive[d]) {
+        std::snprintf(b, sizeof(b), "%.1f in", in_now);
+      } else {
+        std::snprintf(b, sizeof(b), "--");
+      }
+      lv_label_set_text(g_diag_temp[i], b);
+      lv_label_set_text(g_diag_cur[i], "");
+      lv_obj_set_style_text_color(
+          g_diag_temp[i],
+          lv_color_hex(dist_alive[d] && in_now < gate ? ink::GOLD
+                                                          : ink::TEXT),
           LV_PART_MAIN);
     } else {
       lv_label_set_text(g_diag_temp[i], alive[i] ? "reporting" : "silent");
@@ -707,27 +747,16 @@ void poll_chord() {
   was_held = held;
 }
 
-void log_toggle(const char* when) {
-  printf("  toggle %-5s pos %8.1f  target %8.1f  %4.0f rpm  %5.2f A  %3.0f C\n",
-         when, toggle.get_position(), toggle.get_target_position(),
-         toggle.get_actual_velocity(), toggle.get_current_draw() / 1000.0,
-         toggle.get_temperature());
-}
-
 void settle_subsystems() {
   const uint32_t cap = pros::millis() + 2000;
-  double last_toggle = toggle.get_position();
-  double last_claw = claw.get_position();
+  double last_lift = hottest(lift.get_position_all());
   uint32_t still = 0;
 
   while (pros::millis() < cap) {
     pros::delay(20);
-    const double now_toggle = toggle.get_position();
-    const double now_claw = claw.get_position();
-    const bool moving = std::fabs(now_toggle - last_toggle) > 1.0 ||
-                        std::fabs(now_claw - last_claw) > 1.0;
-    last_toggle = now_toggle;
-    last_claw = now_claw;
+    const double now_lift = hottest(lift.get_position_all());
+    const bool moving = std::fabs(now_lift - last_lift) > 1.0;
+    last_lift = now_lift;
 
     if (moving) {
       still = 0;
@@ -736,7 +765,7 @@ void settle_subsystems() {
     still += 20;
     if (still >= 100) return;
   }
-  printf("run: subsystems still moving after 2000 ms\n");
+  printf("run: lift still moving after 2000 ms\n");
 }
 
 void watch_run() {
@@ -995,6 +1024,7 @@ void build_play(lv_obj_t* scr) {
 
 void init() {
   screen_register_autons();
+  pursuit::register_sd_paths();
   printf("screen: %d routines registered\n", registry_n());
 
   int waited = 0;
@@ -1059,12 +1089,9 @@ void run_selected() {
   if (fn == nullptr) {
     printf("auton: nothing selected, %d registered\n", registry_n());
   } else {
-    log_toggle("pre");
     fn();
-    log_toggle("post");
     if (chassis.drive_mode_get() != ez::DISABLE) chassis.pid_wait();
     settle_subsystems();
-    log_toggle("end");
   }
 
   printf("  end    X %.1f  Y %.1f  H %.0f  (%lu ms)\n", chassis.odom_x_get(),

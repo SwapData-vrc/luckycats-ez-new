@@ -8,6 +8,14 @@
 // https://ez-robotics.github.io/EZ-Template/
 /////
 
+double liftpos = 0.0;
+
+bool winch_running = false;
+bool winch_done = false;
+int winch_loaded = 0;
+uint32_t winch_start = 0;
+uint32_t winch_stop = 0;
+
 // Chassis constructor
 ez::Drive chassis(
     // These are your drive motors, the first motor is used for sensing!
@@ -25,6 +33,8 @@ ez::Drive chassis(
 // - `4.0` is the distance from the center of the wheel to the center of the robot
 ez::tracking_wheel horiz_tracker(-6, 2.75, -2.34);  // This tracking wheel is perpendicular to the drive wheels
 ez::tracking_wheel vert_tracker(5, 2, 0.00);   // This tracking wheel is parallel to the drive wheels
+
+
 
 /**
  * Runs initialization code. This occurs as soon as the program is started.
@@ -50,7 +60,7 @@ void initialize() {
    chassis.odom_tracker_left_set(&vert_tracker);
 
   // Configure your chassis controls
-  chassis.opcontrol_curve_buttons_toggle(true);   // Enables modifying the controller curve with buttons on the joysticks
+  chassis.opcontrol_curve_buttons_toggle(false);   // Enables modifying the controller curve with buttons on the joysticks
   chassis.opcontrol_drive_activebrake_set(0.0);   // Sets the active brake kP. We recommend ~2.  0 will disable.
   chassis.opcontrol_curve_default_set(0.0, 0.0);  // Defaults for curve. If using tank, only the first parameter is used. (Comment this line out if you have an SD card!)
 
@@ -139,8 +149,6 @@ void ez_template_extras() {
     //  When enabled:
     //  * use A and Y to increment / decrement the constants
     //  * use the arrow keys to navigate the constants
-    if (master.get_digital_new_press(DIGITAL_X))
-      chassis.pid_tuner_toggle();
 
     // Trigger the selected autonomous routine
     if (master.get_digital(DIGITAL_B) && master.get_digital(DIGITAL_DOWN)) {
@@ -177,9 +185,6 @@ void opcontrol() {
   // This is preference to what you like to drive on
   chassis.drive_brake_set(MOTOR_BRAKE_COAST);
 
-  bool claw_reverse = false;
-  bool claw_control_active = false;
-
   while (true) {
     // Gives you some extras to make EZ-Template ezier
     ez_template_extras();
@@ -193,6 +198,7 @@ void opcontrol() {
     // . . .
     // Put more user control code here!
     // . . .
+    /*
     if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_Y)) {
       flipper.set(!flipper.get());
     }
@@ -237,7 +243,149 @@ void opcontrol() {
     } else {
       toggle.move(0);
     }
+*/
+//auto grab
+
+if (master.get_digital(pros::E_CONTROLLER_DIGITAL_X)) {
+  claw_detect();
+}
+
+
+liftpos = lift.get_position();
+
+
+//LIFT
+if (master.get_digital(pros::E_CONTROLLER_DIGITAL_L1)) {
+lift.move(127);
+lift.set_brake_mode_all(pros::E_MOTOR_BRAKE_BRAKE);
+
+
+
+}
+
+else if (master.get_digital(pros::E_CONTROLLER_DIGITAL_L2)) {
+
+  lift.move(-127);
+  lift.set_brake_mode_all(pros::E_MOTOR_BRAKE_BRAKE);
+
+
+}
+
+else {
+
+  lift.move(0);
+}
+
+
+if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_RIGHT)) {
+  if (claw_open) {
+    claw_open = false;
+  } else {
+    claw_open = true;
+  }
+}
+
+if (claw_open) {
+  Claw.set(true);
+} else {
+  Claw.set(false);
+}
+
+
+if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
+  if (left_toggle_on) {
+    left_toggle_on = false;
+  } else {
+    left_toggle_on = true;
+  }
+}
+
+if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R2)) {
+  if (right_toggle_on) {
+    right_toggle_on = false;
+  } else {
+    right_toggle_on = true;
+  }
+}
+
+
+int toggle_dist_mm = ToggleDist.get();
+double toggle_dist_inches = toggle_dist_mm / 25.4;
+
+bool toggle_dist_valid = false;
+if (toggle_dist_mm > 0 && toggle_dist_mm != PROS_ERR) {
+  toggle_dist_valid = true;
+}
+
+bool toggle_sees_target = false;
+if (toggle_dist_valid && toggle_dist_inches < 7.5) {
+  toggle_sees_target = true;
+}
+
+bool a_toggle_retracted = false;
+if (left_toggle_on == false || right_toggle_on == false) {
+  a_toggle_retracted = true;
+}
+
+if (toggle_sees_target && a_toggle_retracted) {
+  left_toggle_on = true;
+  right_toggle_on = true;
+}
+
+
+if (left_toggle_on) {
+  LeftToggle.set(true);
+} else {
+  LeftToggle.set(false);
+}
+
+if (right_toggle_on) {
+  RightToggle.set(true);
+} else {
+  RightToggle.set(false);
+}
+
+
+//lift auto winch
+/*
+if (liftpos > 40) {
+  winch_done = false;
+}
+
+if (master.get_digital(pros::E_CONTROLLER_DIGITAL_L1) ||
+    master.get_digital(pros::E_CONTROLLER_DIGITAL_L2)) {
+  winch_running = false;
+}
+else if (liftpos < 20 && winch_done == false && winch_running == false) {
+  winch_running = true;
+  winch_loaded = 0;
+  winch_start = pros::millis();
+  winch_stop = winch_start + 3000;
+}
+
+if (winch_running) {
+  lift.move(-30);
+
+  if (pros::millis() - winch_start > 150) {
+    if (lift.get_torque() >= 0.3) {
+      winch_loaded += 10;
+    } else {
+      winch_loaded = 0;
+    }
+  }
+
+  if (winch_loaded >= 60 || pros::millis() > winch_stop) {
+    lift.move(0);
+    winch_running = false;
+    winch_done = true;
+  }
+}
+*/
+
+
 
     pros::delay(ez::util::DELAY_TIME);  // This is used for timer calculations!  Keep this ez::util::DELAY_TIME
   }
 }
+
+

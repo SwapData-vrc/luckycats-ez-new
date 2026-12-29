@@ -48,6 +48,13 @@
 #include "subsystems.hpp"
 
 
+bool claw_detect();
+bool claw_grab(int timeout_ms);
+
+extern double liftpos;
+
+
+
 /**
  * If you find doing pros::Motor() to be tedious and you'd prefer just to do
  * Motor, you can use the namespace with the following commented out line.
